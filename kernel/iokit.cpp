@@ -35,6 +35,7 @@
 #include "aks.h"
 #include "acm.h"
 #include "battery.h"
+#include "bluetooth.h"
 #include "commpage.h"
 #include "device_id.h"
 #include "frame_pace.h"
@@ -129,22 +130,15 @@ struct Value {
 
   const Value* get(const char* key) const;
 
-  // IOKit's serializer marks a floating-point CFNumber by its size, 63 bits for a double and
-  // 31 for a float, and sends its bits as they are (Flutter gives an IOSurface's width and
-  // height as doubles).
+  // IOKit tags a double with 63 and a float with 31. Both carry a double payload.
   bool is_float() const { return bits == 63 || bits == 31; }
 
   // The number's value as a double.
   double real() const {
-    if (bits == 63) {
+    if (is_float()) {
       double d;
       memcpy(&d, &num, 8);
       return d;
-    }
-    if (bits == 31) {
-      float f;
-      memcpy(&f, &num, 4);
-      return f;
     }
     return static_cast<double>(static_cast<int64_t>(num));
   }
@@ -755,14 +749,36 @@ void add_virtual_services() {
     publish(std::move(disk));
   }
 
-  // Metal looks up the guest driver bundle on an IOAcceleratorES service.
-  if (!gpu::present()) return;
   auto str = [](const char* s) {
     Value v;
     v.t = Value::kString;
     v.s = s;
     return v;
   };
+  if (bluetooth::socket_path) {
+    // iPhone14,7 / 24B156 service matches and HWIdentifiers reported in
+    // tiann/iDroid#1684. The firmware selects its own radio image.
+    auto service = [&](const char* cls, const char* base = nullptr) -> Node& {
+      Node n;
+      n.name = n.cls = cls;
+      n.chain = {cls, "IOService", "IORegistryEntry", "OSObject"};
+      if (base) n.chain.insert(n.chain.begin() + 1, base);
+      n.props.dict.emplace_back("IOClass", str(cls));
+      publish(std::move(n));
+      return g_nodes.back();
+    };
+    Value chip, ids;
+    chip.t = Value::kNumber;
+    chip.num = 0x4387;
+    ids.t = Value::kDict;
+    ids.dict = {{"C", chip}, {"s", str("C2")}, {"P", str("Koa")}, {"V", str("USI")}};
+    service("AppleOLYHAL").props.dict.emplace_back("HWIdentifiers", std::move(ids));
+    service("AppleBluetoothModule");
+    service("AppleConvergedIPCOLYBTControl", "AppleConvergedIPCControl");
+  }
+
+  // Metal looks up the guest driver bundle on an IOAcceleratorES service.
+  if (!gpu::present()) return;
   auto flag = [](bool b) {
     Value v;
     v.t = Value::kBool;
@@ -1140,6 +1156,18 @@ void sync_display_timing() {
       tval.b = true;
       set_prop(n.props, "IOMFBRGBMultiPlaneSupportKey", tval);
       set_prop(n.props, "IOMFBRGBSupportsCursorOnSCLregionKey", tval);
+      // WindowServer's display source limits (update_display_limits, reading
+      // IOMFBMaxSrcPixels): without this dictionary it caps scaled source surfaces at
+      // 1920x1200, so display overrides could not add modes larger than that. The flat
+      // budget is a 5120x4096 source raster, matching a Mac's IOMobileFramebufferShim.
+      Value src;
+      src.t = Value::kDict;
+      set_prop(src, "MaxSrcBufferWidth", make_num(16384, 32));
+      set_prop(src, "MaxSrcBufferHeight", make_num(16384, 32));
+      set_prop(src, "MaxSrcRectWidth", make_num(5120, 32));
+      set_prop(src, "MaxSrcRectTotal", make_num(5120ull * 4096, 32));
+      set_prop(src, "IOMFBMaxCompressedSizeInBytes", make_num(0, 32));
+      set_prop(n.props, "IOMFBMaxSrcPixels", std::move(src));
     }
   }
 }
