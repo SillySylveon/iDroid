@@ -14,7 +14,6 @@ The feature moves from REQUIRED to OPTIONAL, enabled where the device reports it
 8-bit one is. The floor's tests, README tables, runtime-floor profile and the device
 description tests follow.
 
-Upstream-Status: Pending
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 Signed-off-by: Tamim468 <Tamim468@users.noreply.github.com>
 ---
